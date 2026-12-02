@@ -160,12 +160,15 @@ def main():
         sys.exit("next-prompt: Codex failed:\n" + "\n".join(run.stderr.strip().splitlines()[-5:]))
 
     label = opts.get("label") or (mine or {}).get("label") or title or os.path.basename(cwd)
-    save_thread(sid, {"thread": thread, "label": label, "project": project, "updated": time.strftime("%Y-%m-%d %H:%M")})
+    # Codex reports the reviewer conversation's running total; this review used the rise since the last saved total
+    before = max((t.get("usage", {}) for t in threads.values() if t["thread"] == thread), key=lambda u: u.get("input_tokens", 0), default={})
+    used = lambda k: usage.get(k, 0) - before.get(k, 0)
+    save_thread(sid, {"thread": thread, "label": label, "project": project, "updated": time.strftime("%Y-%m-%d %H:%M"), "usage": usage})
     with open(out) as f:
         print(f.read().strip())
     os.remove(out)
     print('\n(Reviewer "%s" · %s %s · %ds · %s tokens, %s cached · thread %s)\n(Reviewed: %s%s)' % (
-        label, model, effort, time.time() - started, usage.get("input_tokens", "?"), usage.get("cached_input_tokens", "?"),
+        label, model, effort, time.time() - started, used("input_tokens"), used("cached_input_tokens"),
         thread, ends(text), " · %d secret(s) removed before sending" % redacted if redacted else ""))
 
 
