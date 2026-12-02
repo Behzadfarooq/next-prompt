@@ -62,8 +62,11 @@ def last_response(rows):
         # Claude's first batch of tool calls in the stretch (parallel calls share a requestId)
         first = next((e for e in span if any(b.get("type") == "tool_use" for b in blocks(e))), None)
         batch = [b for e in span if first and e.get("requestId") == first.get("requestId") for b in blocks(e)] if first and first.get("requestId") else (blocks(first) if first else [])
-        if any(b.get("type") == "tool_use" and "next_prompt.py" in str((b.get("input") or {}).get("command", "")) for b in batch):
-            continue   # it opened with a review run (a /next-prompt, a picker answer, a retry): the reply is further back
+        opener = str(rows[start].get("message", {}).get("content"))   # a typed /next-prompt is recorded with this tag
+        if "<command-name>/next-prompt</command-name>" in opener or any(
+                b.get("type") == "tool_use" and ("next_prompt.py" in str((b.get("input") or {}).get("command", ""))
+                                              or str((b.get("input") or {}).get("skill", "")).endswith("next-prompt")) for b in batch):
+            continue   # a review turn (a /next-prompt, the skill, a picker answer, a retry): the reply is further back
         texts = [b["text"] for b in parts if b.get("type") == "text" and b.get("text", "").strip()]
         if not texts:
             continue

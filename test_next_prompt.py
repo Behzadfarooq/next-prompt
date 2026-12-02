@@ -1,0 +1,70 @@
+"""Which reply next_prompt.py picks from a transcript. Run: python3 -m unittest test_next_prompt (in this folder)."""
+import os, sys, unittest
+
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+from next_prompt import last_response
+
+SCRIPT = "python3 -I ~/.claude/skills/next-prompt/next_prompt.py"
+COMMAND = "<command-message>next-prompt</command-message>\n<command-name>/next-prompt</command-name>"
+
+
+def human(text):
+    return {"type": "user", "origin": {"kind": "human"}, "message": {"content": text}}
+
+
+def claude(request, *blocks):
+    return {"type": "assistant", "requestId": request, "cwd": "/work", "message": {"content": list(blocks)}}
+
+
+def text(t):
+    return {"type": "text", "text": t}
+
+
+def tool(id, name, **given):
+    return {"type": "tool_use", "id": id, "name": name, "input": given}
+
+
+def result(id, error=False):
+    return {"type": "user", "message": {"content": [{"type": "tool_result", "tool_use_id": id, "is_error": error}]}}
+
+
+ANSWER = [human("build it"), claude("r1", text("ANSWER"), tool("e1", "Edit", file_path="/a")), result("e1"),
+          claude("r2", tool("e2", "Write", file_path="/failed")), result("e2", error=True), claude("r3", text("done"))]
+
+
+def pick(*turns):
+    return last_response(ANSWER + [row for turn in turns for row in turn] + [human(COMMAND)])   # the last message is this run
+
+
+class ReplySelection(unittest.TestCase):
+    def test_answer_and_only_successful_edits(self):
+        self.assertEqual(pick(), ("ANSWER\n\ndone", ["/a"], "/work"))
+
+    def test_typed_command_with_a_call_before_the_script_is_skipped(self):
+        turn = [human(COMMAND), claude("r4", tool("p", "update_plan")), claude("r5", tool("b", "Bash", command=SCRIPT)),
+                claude("r6", text("the review"))]
+        self.assertEqual(pick(turn)[0], "ANSWER\n\ndone")
+
+    def test_skill_called_by_claude_is_skipped(self):
+        turn = [human("a second look please"), claude("r4", tool("s", "Skill", skill="next-prompt")),
+                claude("r5", tool("b", "Bash", command=SCRIPT)), claude("r6", text("the review"))]
+        self.assertEqual(pick(turn)[0], "ANSWER\n\ndone")
+
+    def test_picker_answer_or_retry_is_skipped(self):
+        turn = [human("continue Random stuff"), claude("r4", tool("b", "Bash", command=SCRIPT + " continue=x")),
+                claude("r5", text("the review"))]
+        self.assertEqual(pick(turn)[0], "ANSWER\n\ndone")
+
+    def test_work_turn_that_runs_the_script_later_is_picked(self):
+        turn = [human("fix it"), claude("r4", tool("e3", "Edit", file_path="/b")), result("e3"),
+                claude("r5", tool("b", "Bash", command=SCRIPT)), claude("r6", text("FIXED"))]
+        self.assertEqual(pick(turn)[:2], ("FIXED", ["/b"]))
+
+    def test_known_limit_work_turn_opening_with_the_script_is_skipped(self):
+        # Only happens while Claude is testing next-prompt itself: its first move looks like a review run.
+        turn = [human("test it"), claude("r4", tool("b", "Bash", command=SCRIPT)), claude("r5", text("TESTED"))]
+        self.assertEqual(pick(turn)[0], "ANSWER\n\ndone")
+
+
+if __name__ == "__main__":
+    unittest.main()
