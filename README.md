@@ -21,6 +21,8 @@ git clone https://github.com/Behzadfarooq/next-prompt ~/.claude/skills/next-prom
 
 `/next-prompt [focus words] [model=...] [effort=...] [new] [continue=<label>] [label=<name>]`. Details are in [SKILL.md](SKILL.md); the reviewer's instructions are [reviewer.md](reviewer.md) and [followup.md](followup.md).
 
+Writing style: set `style` in `settings.json` to a file of writing rules, for example a Claude skill (`~/.claude/skills/<name>/SKILL.md`); the reviewer writes its whole reply by them. Mine points to my plain-English skill. Leave it empty for none; if the file is missing, the review runs without it and its footer says so.
+
 Tests: `python3 -m unittest test_next_prompt` in this folder.
 
 Known limit: a turn whose first move runs `next_prompt.py` is taken for a review and skipped. That only happens while Claude is testing this tool itself.

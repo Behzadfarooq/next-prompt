@@ -142,14 +142,23 @@ def main():
     if focus:
         body += "\n\nThe developer's focus: " + focus
 
+    # The reviewer's instructions, plus an optional file of writing rules (settings "style", e.g. a Claude skill)
+    instructions, note = read("reviewer.md"), ""
+    style = os.path.expanduser(settings.get("style") or "")
+    if style and os.path.isfile(style):
+        rules = re.sub(r"\A---\n.*?\n---\n", "", open(style).read(), flags=re.S).replace("$ARGUMENTS", "").strip()
+        instructions += "\n\nWrite your whole reply by these writing rules, keeping the reply shape above:\n<writing-rules>\n" + rules + "\n</writing-rules>\n"
+    elif style:
+        note = " · style file not found, so it was not used: " + settings["style"]
+
     out = tempfile.NamedTemporaryFile(prefix="next-prompt-", suffix=".txt", delete=False).name
     common = ["--json", "--skip-git-repo-check", "--ignore-user-config",
               "-m", model, "-c", "model_reasoning_effort=" + effort, "-o", out]
     if mine:   # resume reads its whole prompt from stdin ("-"); unlike a first run, it does not append piped text
         cmd = [settings["codex"], "exec", "resume", mine["thread"]] + common + ["-c", "sandbox_mode=read-only", "-"]
-        body = read("followup.md") + "\n<stdin>\n" + body + "\n</stdin>\n"
+        body = instructions + "\n\n" + read("followup.md") + "\n<stdin>\n" + body + "\n</stdin>\n"   # sent every time, so a changed shape or style reaches old reviewers too
     else:
-        cmd = [settings["codex"], "exec"] + common + ["-s", "read-only", "-C", cwd, read("reviewer.md")]
+        cmd = [settings["codex"], "exec"] + common + ["-s", "read-only", "-C", cwd, instructions]
     started = time.time()
     run = subprocess.run(cmd, input=body, capture_output=True, text=True, cwd=cwd)
     events = [json.loads(l) for l in run.stdout.splitlines() if l.startswith("{")]
@@ -169,7 +178,7 @@ def main():
     os.remove(out)
     print('\n(Reviewer "%s" · %s %s · %ds · %s tokens, %s cached · thread %s)\n(Reviewed: %s%s)' % (
         label, model, effort, time.time() - started, used("input_tokens"), used("cached_input_tokens"),
-        thread, ends(text), " · %d secret(s) removed before sending" % redacted if redacted else ""))
+        thread, ends(text), (" · %d secret(s) removed before sending" % redacted if redacted else "") + note))
 
 
 if __name__ == "__main__":

@@ -6,8 +6,8 @@ Open code or the listed documents only to check a specific claim, never to revie
 
 Reply in exactly this shape:
 
-Summary: three to five plain sentences on what Claude did or proposes.
+Summary: two or three short paragraphs, about six to ten sentences in all: what Claude did or proposes, how it works and why, and what is still open or unproven.
 
-Concerns: numbered, most serious first, one line each, with the evidence (file:line or a short quote) when you checked something. Write "none" if there are none.
+Concerns: numbered, most serious first, each in one or two plain sentences, with the evidence (file:line or a short quote) when you checked something. Write "none" if there are none.
 
-Next prompt: the message the developer can send to Claude, ready to paste. It addresses the concerns, asks for proof where a claim is unverified, and moves the work forward.
+Next prompt: the message the developer can send to Claude, ready to paste, in plain, simple words and short sentences. Keep the exact names of files, commands and settings so Claude can act on it. It addresses the concerns, asks for proof where a claim is unverified, and moves the work forward.
