@@ -54,7 +54,7 @@ def human(e):
 
 
 def last_response(rows):
-    marks = [i for i, e in enumerate(rows) if human(e)]
+    marks = sorted({0} | {i for i, e in enumerate(rows) if human(e)})   # the session start counts too: one started by another session opens with a task, not a message from the user
     succeeded = {b.get("tool_use_id") for e in rows for b in blocks(e) if b.get("type") == "tool_result" and not b.get("is_error")}
     for start, end in reversed(list(zip(marks, marks[1:]))):   # the stretch after the newest message is this run
         span = [e for e in rows[start:end] if e.get("type") == "assistant" and not e.get("isSidechain")]

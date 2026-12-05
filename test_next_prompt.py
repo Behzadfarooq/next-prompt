@@ -60,6 +60,15 @@ class ReplySelection(unittest.TestCase):
                 claude("r5", tool("b", "Bash", command=SCRIPT)), claude("r6", text("FIXED"))]
         self.assertEqual(pick(turn)[:2], ("FIXED", ["/b"]))
 
+    def test_session_started_by_another_session(self):
+        # Its first message is the handed-over task, and app notices mid-answer are not the user's messages.
+        def app(t):
+            return {"type": "user", "turnOrigin": "host_synthetic", "message": {"content": t}}
+        rows = [app("Task (from the session that started this one): ..."), claude("r1", text("PART ONE")),
+                app("The context window filled up while you were working, ..."), claude("r2", text("PART TWO")),
+                human(COMMAND)]
+        self.assertEqual(last_response(rows)[0], "PART ONE\n\nPART TWO")
+
     def test_known_limit_work_turn_opening_with_the_script_is_skipped(self):
         # Only happens while Claude is testing next-prompt itself: its first move looks like a review run.
         turn = [human("test it"), claude("r4", tool("b", "Bash", command=SCRIPT)), claude("r5", text("TESTED"))]
