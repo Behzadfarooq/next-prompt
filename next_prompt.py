@@ -118,6 +118,14 @@ def this_claude_session():
     return sid, os.path.basename(os.path.dirname(found[0])), rows, title
 
 
+def earlier_sessions(rows):
+    """The sessions this one continues, newest first. The desktop app can give a conversation a new session id when it
+    is compacted or resumed, and records the old ones in a "derived-from" line; a plain fork starts its own reviewer."""
+    record = next((r for r in reversed(rows) if r.get("type") == "derived-from"), {})
+    ids = [x.get("id") for x in record.get("sessions", []) if x.get("via") in ("compact", "resume")]
+    return list(dict.fromkeys(reversed(ids)))
+
+
 def last_response(rows):
     marks = sorted({0} | {i for i, e in enumerate(rows) if human(e)})   # the session start counts too: one started by another session opens with a task, not a message from the user
     succeeded = {b.get("tool_use_id") for e in rows for b in blocks(e) if b.get("type") == "tool_result" and not b.get("is_error")}
@@ -171,7 +179,11 @@ def main():
     sid, project, rows, title = this_codex_session() if host == "codex" else this_claude_session()
     threads = load_threads()
 
-    mine = None if "new" in args else threads.get(sid)
+    mine, carried = None, None
+    if "new" not in args:
+        mine = threads.get(sid)
+        carried = None if mine else next((a for a in earlier_sessions(rows) if a in threads), None)
+        mine = mine or threads.get(carried)
     if "continue" in opts:
         key = opts["continue"].lower()
         match = {t["thread"]: t for t in threads.values()
@@ -198,7 +210,7 @@ def main():
             return
 
     # Who reviews: an existing reviewer keeps its model; otherwise the other model, or a fresh copy of this one
-    other, note = {"claude": "codex", "codex": "claude"}[host], ""
+    other, note = {"claude": "codex", "codex": "claude"}[host], (" · continued the reviewer of the earlier session %s (compacted or resumed)" % carried[:8] if carried and "continue" not in opts else "")
     wanted = opts.get("reviewer") or settings.get("reviewer", "auto")
     if mine:
         kind = mine.get("reviewer", "codex")

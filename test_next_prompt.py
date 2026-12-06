@@ -2,7 +2,7 @@
 import os, sys, unittest
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-from next_prompt import codex_rows, last_response
+from next_prompt import codex_rows, earlier_sessions, last_response
 
 SCRIPT = "python3 -I ~/.claude/skills/next-prompt/next_prompt.py"
 COMMAND = "<command-message>next-prompt</command-message>\n<command-name>/next-prompt</command-name>"
@@ -82,6 +82,14 @@ class ReplySelection(unittest.TestCase):
                    rec("response_item", type="custom_tool_call", call_id="c2", input="cat ~/.codex/skills/next-prompt/SKILL.md"),
                    rec("response_item", type="custom_tool_call", call_id="c3", input="python3 -I next_prompt.py")]
         self.assertEqual(last_response(codex_rows(records)), ("ADDED", ["/work/hello.txt"], "/work"))
+
+    def test_earlier_sessions_after_compact_or_resume(self):
+        # The app records where a session came from; a plain fork (C) keeps its own reviewer.
+        def came_from(*pairs):
+            return {"type": "derived-from", "sessions": [{"type": "claude_code_session", "id": i, "via": v} for i, v in pairs]}
+        rows = [came_from(("A", "compact")), came_from(("A", "compact"), ("A", "fork"), ("B", "resume"), ("C", "fork"))]
+        self.assertEqual(earlier_sessions(rows), ["B", "A"])
+        self.assertEqual(earlier_sessions([human("hi")]), [])
 
     def test_known_limit_work_turn_opening_with_the_script_is_skipped(self):
         # Only happens while Claude is testing next-prompt itself: its first move looks like a review run.
