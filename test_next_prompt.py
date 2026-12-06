@@ -2,7 +2,7 @@
 import os, sys, unittest
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-from next_prompt import last_response
+from next_prompt import codex_rows, last_response
 
 SCRIPT = "python3 -I ~/.claude/skills/next-prompt/next_prompt.py"
 COMMAND = "<command-message>next-prompt</command-message>\n<command-name>/next-prompt</command-name>"
@@ -68,6 +68,20 @@ class ReplySelection(unittest.TestCase):
                 app("The context window filled up while you were working, ..."), claude("r2", text("PART TWO")),
                 human(COMMAND)]
         self.assertEqual(last_response(rows)[0], "PART ONE\n\nPART TWO")
+
+    def test_codex_session(self):
+        # Codex's own record: a work turn that patched a file, then this run (its skill file read first, the script still going).
+        def rec(kind, **payload):
+            return {"type": kind, "payload": payload}
+        records = [rec("session_meta", id="s1", cwd="/work"), rec("event_msg", type="task_started"),
+                   rec("response_item", type="message", role="user", content=[{"text": "add hello"}]),
+                   rec("response_item", type="custom_tool_call", call_id="c1", input='tools.apply_patch("*** Begin Patch\\n*** Add File: hello.txt\\n+hi")'),
+                   rec("response_item", type="custom_tool_call_output", call_id="c1", output="Script completed"),
+                   rec("response_item", type="message", role="assistant", content=[{"text": "ADDED"}]),
+                   rec("event_msg", type="task_started"), rec("response_item", type="message", role="user", content=[{"text": "$next-prompt"}]),
+                   rec("response_item", type="custom_tool_call", call_id="c2", input="cat ~/.codex/skills/next-prompt/SKILL.md"),
+                   rec("response_item", type="custom_tool_call", call_id="c3", input="python3 -I next_prompt.py")]
+        self.assertEqual(last_response(codex_rows(records)), ("ADDED", ["/work/hello.txt"], "/work"))
 
     def test_known_limit_work_turn_opening_with_the_script_is_skipped(self):
         # Only happens while Claude is testing next-prompt itself: its first move looks like a review run.

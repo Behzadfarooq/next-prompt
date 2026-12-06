@@ -1,6 +1,9 @@
 {
+  "reviewer": "auto",
   "codex": "/Applications/ChatGPT.app/Contents/Resources/codex-cli/CodexCLI.app/Contents/MacOS/codex",
-  "model": "gpt-6.2-sol",
+  "codex_model": "gpt-6.2-sol",
   "effort": "medium",
+  "claude": "claude",
+  "claude_model": "claude-opus-5-5",
   "style": "~/.claude/skills/plain-explain/SKILL.md"
 }

@@ -1,18 +1,21 @@
-"""next-prompt: send Claude's full last response to a Codex reviewer conversation kept per Claude session.
+"""next-prompt: a second model reviews the coding agent's full last response, in a reviewer conversation kept per session.
 
-python3 -I next_prompt.py [new] [continue=<label or thread id>] [label=<name>] [model=<model>] [effort=<effort>] [focus words...]
+python3 -I next_prompt.py [new] [continue=<label or thread id>] [label=<name>] [reviewer=auto|codex|claude]
+                          [model=<model>] [effort=<effort>] [focus words...]
 
-The response is read from this session's transcript: the newest stretch of Claude's replies between two of
-the user's messages that is not itself a /next-prompt run, so a picker answer or a retry still reviews the same
-reply. Each Claude session maps to one Codex thread in threads.json; /compact keeps the session id, so the
-reviewer carries on; a new session lists this project's reviewers to continue one.
+It runs inside Claude Code or Codex and reads that session's own record: the newest stretch of the agent's replies
+between two of the user's messages that is not itself a review run, so a picker answer or a retry still reviews the
+same reply. The other model reviews (Claude Code work goes to Codex, Codex work to Claude); when that one is not
+installed and signed in, a fresh copy of the same model does. Each session maps to one reviewer conversation in
+threads.json, so later reviews remember earlier ones; a new session lists this project's reviewers to continue one.
 """
 import fcntl, glob, json, os, re, subprocess, sys, tempfile, time
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 THREADS = os.path.join(HERE, "threads.json")
-OPTIONS = ("continue", "label", "model", "effort")
+OPTIONS = ("continue", "label", "model", "effort", "reviewer")
 EDIT_TOOLS = ("Write", "Edit", "MultiEdit", "NotebookEdit")
+TOOL_CALLS = ("function_call", "custom_tool_call", "local_shell_call")   # how Codex records a tool call
 # Well-known secret formats only; anything else in the reply is sent as written.
 SECRET = re.compile(r"-----BEGIN [A-Z ]*PRIVATE KEY-----.*?-----END [A-Z ]*PRIVATE KEY-----"
                     r"|\b(?:sk-[A-Za-z0-9_-]{20,}|gh[pousr]_[A-Za-z0-9]{20,}|github_pat_[A-Za-z0-9_]{20,}"
@@ -22,6 +25,17 @@ SECRET = re.compile(r"-----BEGIN [A-Z ]*PRIVATE KEY-----.*?-----END [A-Z ]*PRIVA
 def read(name):
     with open(os.path.join(HERE, name)) as f:
         return f.read()
+
+
+def jsonl(path):
+    rows = []
+    with open(path) as f:
+        for line in f:
+            try:
+                rows.append(json.loads(line))
+            except ValueError:
+                pass
+    return rows
 
 
 def load_threads():
@@ -53,20 +67,71 @@ def human(e):
     return e.get("type") == "user" and not e.get("isSidechain") and (e.get("origin") or {}).get("kind") == "human"
 
 
+def tool_input(p):
+    return str(p.get("input") or p.get("arguments") or p.get("action") or "")
+
+
+def codex_rows(records):
+    """A Codex session record, turned into the rows last_response() reads (the shape of a Claude Code transcript)."""
+    rows, cwd, turn = [], None, None
+    for r in records:
+        p = r.get("payload") or {}
+        t = p.get("type")
+        cwd = p.get("cwd") or cwd   # session_meta and turn_context carry it
+        if r.get("type") == "event_msg" and t == "task_started":   # each request the user sends starts a turn
+            turn = {"type": "user", "origin": {"kind": "human"}, "message": {"content": ""}}
+            rows.append(turn)
+        elif t == "message" and p.get("role") == "user" and turn:
+            turn["message"]["content"] += " " + " ".join(c.get("text", "") for c in p.get("content", []))
+        elif t == "message" and p.get("role") == "assistant":
+            rows.append({"type": "assistant", "cwd": cwd, "message": {"content": [
+                {"type": "text", "text": c.get("text", "")} for c in p.get("content", [])]}})
+        elif t in TOOL_CALLS:
+            code = tool_input(p)
+            uses = [{"type": "tool_use", "id": p.get("call_id"), "name": "Bash", "input": {"command": code}}]
+            uses += [{"type": "tool_use", "id": p.get("call_id"), "name": "Edit", "input": {"file_path": os.path.join(cwd or "", f.strip())}}
+                     for f in re.findall(r"\*\*\* (?:Add|Update|Delete) File: ([^\n\\]+)", code)]   # files in a patch
+            rows.append({"type": "assistant", "cwd": cwd, "message": {"content": uses}})
+        elif str(t).endswith("_output"):
+            error = re.search(r"(?i)error|failed", str(p.get("output", "")))
+            rows.append({"type": "user", "message": {"content": [{"type": "tool_result", "tool_use_id": p.get("call_id"), "is_error": bool(error)}]}})
+    return rows
+
+
+def this_codex_session():
+    """Codex gives a command no id for its session, so find the record whose newest tool call is this run, still going."""
+    for path in sorted(glob.glob(os.path.join(os.path.expanduser(os.environ.get("CODEX_HOME", "~/.codex")), "sessions/*/*/*/rollout-*.jsonl")), key=os.path.getmtime, reverse=True)[:20]:
+        records = jsonl(path)
+        calls = [r["payload"] for r in records if (r.get("payload") or {}).get("type") in TOOL_CALLS]
+        answered = {r["payload"].get("call_id") for r in records if str((r.get("payload") or {}).get("type", "")).endswith("_output")}
+        if calls and "next_prompt.py" in tool_input(calls[-1]) and calls[-1].get("call_id") not in answered:
+            meta = next((r["payload"] for r in records if r.get("type") == "session_meta"), {})
+            return meta.get("id") or path, meta.get("cwd") or "", codex_rows(records), ""
+    sys.exit("next-prompt: this Codex session's record was not found in its sessions folder.")
+
+
+def this_claude_session():
+    sid = os.environ.get("CLAUDE_CODE_SESSION_ID") or sys.exit("next-prompt: run it from Claude Code or Codex.")
+    found = glob.glob(os.path.expanduser("~/.claude/projects/*/%s.jsonl" % sid)) or sys.exit("next-prompt: this session's transcript was not found.")
+    rows = jsonl(found[0])
+    title = next((e["customTitle"] for e in reversed(rows) if e.get("type") == "custom-title"), "")
+    return sid, os.path.basename(os.path.dirname(found[0])), rows, title
+
+
 def last_response(rows):
     marks = sorted({0} | {i for i, e in enumerate(rows) if human(e)})   # the session start counts too: one started by another session opens with a task, not a message from the user
     succeeded = {b.get("tool_use_id") for e in rows for b in blocks(e) if b.get("type") == "tool_result" and not b.get("is_error")}
     for start, end in reversed(list(zip(marks, marks[1:]))):   # the stretch after the newest message is this run
         span = [e for e in rows[start:end] if e.get("type") == "assistant" and not e.get("isSidechain")]
         parts = [b for e in span for b in blocks(e)]
-        # Claude's first batch of tool calls in the stretch (parallel calls share a requestId)
+        # the agent's first batch of tool calls in the stretch (parallel calls share a requestId)
         first = next((e for e in span if any(b.get("type") == "tool_use" for b in blocks(e))), None)
         batch = [b for e in span if first and e.get("requestId") == first.get("requestId") for b in blocks(e)] if first and first.get("requestId") else (blocks(first) if first else [])
-        opener = str(rows[start].get("message", {}).get("content"))   # a typed /next-prompt is recorded with this tag
-        if "<command-name>/next-prompt</command-name>" in opener or any(
-                b.get("type") == "tool_use" and ("next_prompt.py" in str((b.get("input") or {}).get("command", ""))
-                                              or str((b.get("input") or {}).get("skill", "")).endswith("next-prompt")) for b in batch):
-            continue   # a review turn (a /next-prompt, the skill, a picker answer, a retry): the reply is further back
+        opener = str(rows[start].get("message", {}).get("content"))   # a typed /next-prompt (Claude Code) or $next-prompt (Codex)
+        if re.search(r"<command-name>/next-prompt</command-name>|\$next-prompt\b", opener) or any(
+                b.get("type") == "tool_use" and re.search(r"next_prompt\.py|next-prompt/SKILL\.md", str((b.get("input") or {}).get("command", "")))
+                or str((b.get("input") or {}).get("skill", "")).endswith("next-prompt") for b in batch):
+            continue   # a review turn (the command, the skill, a picker answer, a retry): the reply is further back
         texts = [b["text"] for b in parts if b.get("type") == "text" and b.get("text", "").strip()]
         if not texts:
             continue
@@ -77,7 +142,18 @@ def last_response(rows):
                 files.append(path)
         cwd = next((e["cwd"] for e in reversed(span) if e.get("cwd")), None) or os.path.expanduser("~")
         return "\n\n".join(texts), files, cwd
-    sys.exit("next-prompt: there is no earlier Claude response in this session to review.")
+    sys.exit("next-prompt: there is no earlier response in this session to review.")
+
+
+def signed_in(kind, settings):
+    try:
+        if kind == "codex":
+            r = subprocess.run([settings["codex"], "login", "status"], capture_output=True, text=True, timeout=30)
+            return r.returncode == 0 and "Logged in" in r.stdout + r.stderr
+        r = subprocess.run([settings.get("claude", "claude"), "auth", "status"], capture_output=True, text=True, timeout=30)
+        return r.returncode == 0 and '"loggedIn": true' in r.stdout
+    except (OSError, subprocess.TimeoutExpired):
+        return False
 
 
 def ends(text, n=8):
@@ -90,13 +166,9 @@ def main():
     opts = dict(a.split("=", 1) for a in args if a.split("=", 1)[0] in OPTIONS and "=" in a)
     focus = " ".join(a for a in args if a != "new" and not ("=" in a and a.split("=", 1)[0] in OPTIONS))
     settings = json.loads(read("settings.json"))
-    model, effort = opts.get("model", settings["model"]), opts.get("effort", settings["effort"])
 
-    sid = os.environ.get("CLAUDE_CODE_SESSION_ID") or sys.exit("next-prompt: no Claude session id in the environment.")
-    found = glob.glob(os.path.expanduser("~/.claude/projects/*/%s.jsonl" % sid))
-    if not found:
-        sys.exit("next-prompt: this session's transcript was not found.")
-    project = os.path.basename(os.path.dirname(found[0]))
+    host = "codex" if os.environ.get("CODEX_TOOL_CALL_ID") else "claude"   # who is running this: Codex sets that for its commands
+    sid, project, rows, title = this_codex_session() if host == "codex" else this_claude_session()
     threads = load_threads()
 
     mine = None if "new" in args else threads.get(sid)
@@ -116,7 +188,7 @@ def main():
     elif mine is None and "new" not in args:
         others = sorted((t for t in threads.values() if t["project"] == project), key=lambda t: t["updated"], reverse=True)
         if others:
-            print("This Claude session has no reviewer yet. Reviewers for this project, newest first:")
+            print("This session has no reviewer yet. Reviewers for this project, newest first:")
             seen = set()
             for t in others:
                 if t["thread"] not in seen:
@@ -125,60 +197,87 @@ def main():
             print("ASK: continue one of these (continue=<label>) or start a new one (new)?")
             return
 
-    rows = []
-    with open(found[0]) as f:
-        for line in f:
-            try:
-                rows.append(json.loads(line))
-            except ValueError:
-                pass
+    # Who reviews: an existing reviewer keeps its model; otherwise the other model, or a fresh copy of this one
+    other, note = {"claude": "codex", "codex": "claude"}[host], ""
+    wanted = opts.get("reviewer") or settings.get("reviewer", "auto")
+    if mine:
+        kind = mine.get("reviewer", "codex")
+    elif wanted != "auto":
+        kind = wanted
+    elif signed_in(other, settings):
+        kind = other
+    else:
+        kind, note = host, " · %s is not installed or signed in, so a fresh %s reviewed" % (other.title(), host.title())
+    model = opts.get("model") or settings["%s_model" % kind]
+    effort = opts.get("effort", settings["effort"])
+
     text, files, cwd = last_response(rows)
-    title = next((e["customTitle"] for e in reversed(rows) if e.get("type") == "custom-title"), "")
     text, redacted = SECRET.subn("[secret removed]", text)   # the footer preview shows the filtered text too
     focus, more = SECRET.subn("[secret removed]", focus)
     redacted += more
-    body = text + ("\n\nFiles Claude changed for this answer with its file tools (successful calls only; changes made"
+    body = text + ("\n\nFiles changed for this answer with the agent's edit tools (successful calls only; changes made"
                    " through shell commands are not listed):\n" + ("\n".join(files) or "(none)"))
     if focus:
         body += "\n\nThe developer's focus: " + focus
 
     # The reviewer's instructions, plus an optional file of writing rules (settings "style", e.g. a Claude skill)
-    instructions, note = read("reviewer.md"), ""
+    instructions = read("reviewer.md")
     style = os.path.expanduser(settings.get("style") or "")
     if style and os.path.isfile(style):
         rules = re.sub(r"\A---\n.*?\n---\n", "", open(style).read(), flags=re.S).replace("$ARGUMENTS", "").strip()
         instructions += "\n\nWrite your whole reply by these writing rules, keeping the reply shape above:\n<writing-rules>\n" + rules + "\n</writing-rules>\n"
     elif style:
-        note = " · style file not found, so it was not used: " + settings["style"]
+        note += " · style file not found, so it was not used: " + settings["style"]
+    later = instructions + "\n\n" + read("followup.md") + "\n<stdin>\n" + body + "\n</stdin>\n"   # sent every time, so a changed shape or style reaches old reviewers too
 
-    out = tempfile.NamedTemporaryFile(prefix="next-prompt-", suffix=".txt", delete=False).name
-    common = ["--json", "--skip-git-repo-check", "--ignore-user-config",
-              "-m", model, "-c", "model_reasoning_effort=" + effort, "-o", out]
-    if mine:   # resume reads its whole prompt from stdin ("-"); unlike a first run, it does not append piped text
-        cmd = [settings["codex"], "exec", "resume", mine["thread"]] + common + ["-c", "sandbox_mode=read-only", "-"]
-        body = instructions + "\n\n" + read("followup.md") + "\n<stdin>\n" + body + "\n</stdin>\n"   # sent every time, so a changed shape or style reaches old reviewers too
-    else:
-        cmd = [settings["codex"], "exec"] + common + ["-s", "read-only", "-C", cwd, instructions]
     started = time.time()
-    run = subprocess.run(cmd, input=body, capture_output=True, text=True, cwd=cwd)
-    events = [json.loads(l) for l in run.stdout.splitlines() if l.startswith("{")]
-    thread = next((e["thread_id"] for e in events if e.get("type") == "thread.started"), mine and mine["thread"])
-    usage = next((e["usage"] for e in reversed(events) if e.get("type") == "turn.completed"), {})
-    if run.returncode != 0 or not os.path.getsize(out):
+    if kind == "codex":
+        out = tempfile.NamedTemporaryFile(prefix="next-prompt-", suffix=".txt", delete=False).name
+        common = ["--json", "--skip-git-repo-check", "--ignore-user-config",
+                  "-m", model, "-c", "model_reasoning_effort=" + effort, "-o", out]
+        if mine:   # resume reads its whole prompt from stdin ("-"); unlike a first run, it does not append piped text
+            run = subprocess.run([settings["codex"], "exec", "resume", mine["thread"]] + common + ["-c", "sandbox_mode=read-only", "-"],
+                                 input=later, capture_output=True, text=True, cwd=cwd)
+        else:
+            run = subprocess.run([settings["codex"], "exec"] + common + ["-s", "read-only", "-C", cwd, instructions],
+                                 input=body, capture_output=True, text=True, cwd=cwd)
+        events = [json.loads(l) for l in run.stdout.splitlines() if l.startswith("{")]
+        thread = next((e["thread_id"] for e in events if e.get("type") == "thread.started"), mine and mine["thread"])
+        usage = next((e["usage"] for e in reversed(events) if e.get("type") == "turn.completed"), {})
+        with open(out) as f:
+            reply = f.read().strip()
         os.remove(out)
-        sys.exit("next-prompt: Codex failed:\n" + "\n".join(run.stderr.strip().splitlines()[-5:]))
+        # Codex reports the reviewer conversation's running total; this review used the rise since the last saved total
+        before = max((t.get("usage", {}) for t in threads.values() if t["thread"] == thread), key=lambda u: u.get("input_tokens", 0), default={})
+        tokens, cached = (usage.get(k, 0) - before.get(k, 0) for k in ("input_tokens", "cached_input_tokens"))
+        shown = "Codex %s %s" % (model, effort)
+    else:   # Claude Code in print mode: no commands, no MCP, file tools only, the user's own settings and CLAUDE.md left out
+        dirs = sorted({cwd} | {os.path.dirname(f) for f in files})
+        env = dict(os.environ)
+        env.pop("CLAUDE_CODE_SESSION_ID", None)   # this is a separate session, not the one being reviewed
+        run = subprocess.run([settings.get("claude", "claude"), "-p", "--output-format", "json", "--model", model, "--restricted", "--strict-mcp-config"]
+                             + [x for d in dirs for x in ("--add-dir", d)] + (["--resume", mine["thread"]] if mine else []) + ["--tools", "Read", "Grep", "Glob"],
+                             input=later if mine else instructions + "\n<stdin>\n" + body + "\n</stdin>\n",
+                             capture_output=True, text=True, cwd=HERE, env=env)   # always this folder, so the session can be resumed
+        try:
+            data = json.loads(run.stdout)
+        except ValueError:
+            data = {}
+        reply, thread, usage = ("" if data.get("is_error") else data.get("result", "")).strip(), data.get("session_id"), data.get("usage", {})
+        cached = usage.get("cache_read_input_tokens", 0)
+        tokens = usage.get("input_tokens", 0) + cached + usage.get("cache_creation_input_tokens", 0)
+        shown = "Claude %s" % model
+    if run.returncode != 0 or not reply:
+        sys.exit("next-prompt: the %s reviewer failed%s:\n" % (kind.title(), " (from Codex, run it outside the sandbox)" if host == "codex" else "")
+                 + "\n".join((run.stderr or run.stdout).strip().splitlines()[-5:]))
 
     label = opts.get("label") or (mine or {}).get("label") or title or os.path.basename(cwd)
-    # Codex reports the reviewer conversation's running total; this review used the rise since the last saved total
-    before = max((t.get("usage", {}) for t in threads.values() if t["thread"] == thread), key=lambda u: u.get("input_tokens", 0), default={})
-    used = lambda k: usage.get(k, 0) - before.get(k, 0)
-    save_thread(sid, {"thread": thread, "label": label, "project": project, "updated": time.strftime("%Y-%m-%d %H:%M"), "usage": usage})
-    with open(out) as f:
-        print(f.read().strip())
-    os.remove(out)
-    print('\n(Reviewer "%s" · %s %s · %ds · %s tokens, %s cached · thread %s)\n(Reviewed: %s%s)' % (
-        label, model, effort, time.time() - started, used("input_tokens"), used("cached_input_tokens"),
-        thread, ends(text), (" · %d secret(s) removed before sending" % redacted if redacted else "") + note))
+    save_thread(sid, {"thread": thread, "reviewer": kind, "label": label, "project": project,
+                      "updated": time.strftime("%Y-%m-%d %H:%M"), "usage": usage})
+    print(reply)
+    print('\n(Reviewer "%s" · %s · %ds · %s tokens, %s cached · thread %s)\n(Reviewed: %s%s)' % (
+        label, shown, time.time() - started, tokens, cached, thread, ends(text),
+        (" · %d secret(s) removed before sending" % redacted if redacted else "") + note))
 
 
 if __name__ == "__main__":
