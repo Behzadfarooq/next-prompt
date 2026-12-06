@@ -223,11 +223,11 @@ def main():
     # The reviewer's instructions, plus an optional file of writing rules (settings "style", e.g. a Claude skill)
     instructions = read("reviewer.md")
     style = os.path.expanduser(settings.get("style") or "")
-    if style and os.path.isfile(style):
+    try:
         rules = re.sub(r"\A---\n.*?\n---\n", "", open(style).read(), flags=re.S).replace("$ARGUMENTS", "").strip()
         instructions += "\n\nWrite your whole reply by these writing rules, keeping the reply shape above:\n<writing-rules>\n" + rules + "\n</writing-rules>\n"
-    elif style:
-        note += " · style file not found, so it was not used: " + settings["style"]
+    except OSError:   # none set, missing or unreadable: review without it
+        note += " · style file could not be read, so it was not used: " + settings["style"] if style else ""
     later = instructions + "\n\n" + read("followup.md") + "\n<stdin>\n" + body + "\n</stdin>\n"   # sent every time, so a changed shape or style reaches old reviewers too
 
     started = time.time()

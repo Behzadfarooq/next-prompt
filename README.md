@@ -35,7 +35,7 @@ With Codex only, clone it to `~/.codex/skills/next-prompt` instead.
 | `reviewer` | `auto` (the other model, else a fresh copy of the same one), `codex` or `claude` |
 | `codex`, `codex_model`, `effort` | the Codex command, its model, and its reasoning effort |
 | `claude`, `claude_model` | the Claude Code command and its model |
-| `style` | a file of writing rules the reviewer writes its whole reply by, for example a Claude skill (`~/.claude/skills/<name>/SKILL.md`). Mine points to my plain-English skill. Leave it empty for none; if the file is missing, the review runs without it and its footer says so. |
+| `style` | a file of writing rules the reviewer writes its whole reply by, for example a Claude skill (`~/.claude/skills/<name>/SKILL.md`). Mine points to my plain-English skill. Leave it empty for none; if the file is missing or cannot be read, the review runs without it and its footer says so. |
 
 A Claude reviewer runs in Claude Code's restricted print mode: it cannot run commands, loads no MCP servers and none of your own settings or CLAUDE.md, and can only read files in the reviewed project's folder and the folders of the files that changed.
 
@@ -47,7 +47,7 @@ Tests: `python3 -m unittest test_next_prompt` in this folder.
 
 ## What leaves your machine
 
-- **What is sent:** the agent's answer and your focus words (well-known secret formats removed), and the full paths of the files the agent changed with its edit tools (they show your user name and folders). The reviewer may also open files to check a claim; its instructions say never to open secrets, which is a request, not a lock.
+- **What is sent:** the agent's answer and your focus words (well-known secret formats removed), and the full paths of the files the agent changed with its edit tools (they show your user name and folders). The `style` file's rules are sent too, so point it only at a file you are happy to share. The reviewer may also open files to check a claim; its instructions say never to open secrets, which is a request, not a lock.
 - **Where it goes:** to OpenAI when Codex reviews (through your ChatGPT sign-in), or to Anthropic when Claude reviews (through your Claude sign-in), under each company's terms for your plan.
 - **What OpenAI keeps:** on personal plans the ChatGPT setting "Improve the model for everyone" also covers Codex ([OpenAI help](https://help.openai.com/en/articles/11369540-using-codex-with-your-chatgpt-plan)). How long the server keeps these conversations is not clearly documented ([openai/codex#63210](https://github.com/openai/codex/issues/63210)).
 - **What stays on your machine:** Codex saves its reviewer conversations in `~/.codex/sessions`, and Claude in `~/.claude/projects/` under this folder's name. `threads.json` (not committed) maps sessions to them, with token totals.
