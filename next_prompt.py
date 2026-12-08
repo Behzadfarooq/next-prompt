@@ -9,11 +9,12 @@ same reply. The other model reviews (Claude Code work goes to Codex, Codex work 
 installed and signed in, a fresh copy of the same model does. Each session maps to one reviewer conversation in
 threads.json, so later reviews remember earlier ones; a new session lists this project's reviewers to continue one.
 """
-import fcntl, glob, json, os, re, subprocess, sys, tempfile, time
+import fcntl, glob, hashlib, json, os, re, subprocess, sys, tempfile, time
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 THREADS = os.path.join(HERE, "threads.json")
 OPTIONS = ("continue", "label", "model", "effort", "reviewer")
+CATCH_UP_CHARS = 60000   # the most text of earlier, unreviewed answers sent with one review
 EDIT_TOOLS = ("Write", "Edit", "MultiEdit", "NotebookEdit")
 TOOL_CALLS = ("function_call", "custom_tool_call", "local_shell_call")   # how Codex records a tool call
 # Well-known secret formats only; anything else in the reply is sent as written.
@@ -126,7 +127,8 @@ def earlier_sessions(rows):
     return list(dict.fromkeys(reversed(ids)))
 
 
-def last_response(rows):
+def answers(rows):
+    """The agent's answers, newest first: each stretch of its replies between two of the user's messages that is not a review turn."""
     marks = sorted({0} | {i for i, e in enumerate(rows) if human(e)})   # the session start counts too: one started by another session opens with a task, not a message from the user
     succeeded = {b.get("tool_use_id") for e in rows for b in blocks(e) if b.get("type") == "tool_result" and not b.get("is_error")}
     for start, end in reversed(list(zip(marks, marks[1:]))):   # the stretch after the newest message is this run
@@ -149,8 +151,33 @@ def last_response(rows):
             if b.get("type") == "tool_use" and b.get("name") in EDIT_TOOLS and b.get("id") in succeeded and path and path not in files:
                 files.append(path)
         cwd = next((e["cwd"] for e in reversed(span) if e.get("cwd")), None) or os.path.expanduser("~")
-        return "\n\n".join(texts), files, cwd
-    sys.exit("next-prompt: there is no earlier response in this session to review.")
+        yield "\n\n".join(texts), files, cwd
+
+
+def last_response(rows):
+    return next(answers(rows), None) or sys.exit("next-prompt: there is no earlier response in this session to review.")
+
+
+def fingerprint(text):
+    return hashlib.sha1(text.encode()).hexdigest()[:16]
+
+
+def catch_up(found, seen, limit=CATCH_UP_CHARS):
+    """The answers between the one the reviewer saw last and the latest, oldest first, within a size limit."""
+    earlier = []
+    for answer in found[1:]:
+        if fingerprint(answer[0]) == seen:
+            break
+        earlier.append(answer)
+    else:
+        return [], 0   # its last reviewed answer is not in this record (a first review, or a new session): the latest only
+    kept, size = [], 0
+    for answer in earlier:   # newest first, so the oldest are the ones left out
+        size += len(answer[0])
+        if size > limit:
+            break
+        kept.append(answer)
+    return kept[::-1], len(earlier) - len(kept)
 
 
 def signed_in(kind, settings):
@@ -223,11 +250,20 @@ def main():
     model = opts.get("model") or settings["%s_model" % kind]
     effort = opts.get("effort", settings["effort"])
 
-    text, files, cwd = last_response(rows)
+    found = list(answers(rows))   # newest first
+    text, files, cwd = found[0] if found else last_response(rows)
+    seen = fingerprint(text)
+    earlier, dropped = catch_up(found, (mine or {}).get("reviewed"))   # answers it has not seen since its last review
     text, redacted = SECRET.subn("[secret removed]", text)   # the footer preview shows the filtered text too
     focus, more = SECRET.subn("[secret removed]", focus)
     redacted += more
-    body = text + ("\n\nFiles changed for this answer with the agent's edit tools (successful calls only; changes made"
+    body = ""
+    for n, (old, old_files, _) in enumerate(earlier, 1):
+        old, more = SECRET.subn("[secret removed]", old)
+        redacted += more
+        body += "Earlier answer %d of %d, not reviewed yet:\n\n%s\n\n---\n\n" % (n, len(earlier), old)
+        files = files + [f for f in old_files if f not in files]
+    body += ("Latest answer:\n\n" if earlier else "") + text + ("\n\nFiles changed for this answer with the agent's edit tools (successful calls only; changes made"
                    " through shell commands are not listed):\n" + ("\n".join(files) or "(none)"))
     if focus:
         body += "\n\nThe developer's focus: " + focus
@@ -285,11 +321,13 @@ def main():
 
     label = opts.get("label") or (mine or {}).get("label") or title or os.path.basename(cwd)
     save_thread(sid, {"thread": thread, "reviewer": kind, "label": label, "project": project,
-                      "updated": time.strftime("%Y-%m-%d %H:%M"), "usage": usage})
+                      "updated": time.strftime("%Y-%m-%d %H:%M"), "usage": usage, "reviewed": seen})
     print(reply)
     print('\n(Reviewer "%s" · %s · %ds · %s tokens, %s cached · thread %s)\n(Reviewed: %s%s)' % (
         label, shown, time.time() - started, tokens, cached, thread, ends(text),
-        (" · %d secret(s) removed before sending" % redacted if redacted else "") + note))
+        (" · plus %d earlier answer(s) not reviewed before" % len(earlier) if earlier else "")
+        + (" · %d older one(s) left out, too long" % dropped if dropped else "")
+        + (" · %d secret(s) removed before sending" % redacted if redacted else "") + note))
 
 
 if __name__ == "__main__":

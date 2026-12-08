@@ -4,7 +4,7 @@ A skill for Claude Code and Codex. Type `/next-prompt` (Claude Code) or `$next-p
 
 **Who reviews:** the other model. Claude Code's work goes to Codex, and Codex's work goes to Claude. If that model is not installed and signed in, a fresh copy of the same model reviews instead, and the footer says so. A fresh copy is a separate run that never saw the work.
 
-Each session keeps its own reviewer conversation, so later reviews remember earlier ones and carry open concerns forward. When the app compacts or resumes a conversation under a new session id, the reviewer carries over by itself (the new transcript records which session it came from); a separate new session can pick up an earlier one with `continue=<label>`.
+Each session keeps its own reviewer conversation, so later reviews remember earlier ones and carry open concerns forward. Each review also catches up: answers written since the last review, which the reviewer was never shown, go with the latest one (oldest first, up to 60,000 characters; the footer says how many). When the app compacts or resumes a conversation under a new session id, the reviewer carries over by itself (the new transcript records which session it came from); a separate new session can pick up an earlier one with `continue=<label>`.
 
 ## Needs
 

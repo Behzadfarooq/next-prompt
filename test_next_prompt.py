@@ -2,7 +2,7 @@
 import os, sys, unittest
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-from next_prompt import codex_rows, earlier_sessions, last_response
+from next_prompt import catch_up, codex_rows, earlier_sessions, fingerprint, last_response
 
 SCRIPT = "python3 -I ~/.claude/skills/next-prompt/next_prompt.py"
 COMMAND = "<command-message>next-prompt</command-message>\n<command-name>/next-prompt</command-name>"
@@ -90,6 +90,14 @@ class ReplySelection(unittest.TestCase):
         rows = [came_from(("A", "compact")), came_from(("A", "compact"), ("A", "fork"), ("B", "resume"), ("C", "fork"))]
         self.assertEqual(earlier_sessions(rows), ["B", "A"])
         self.assertEqual(earlier_sessions([human("hi")]), [])
+
+    def test_catch_up_sends_the_answers_it_has_not_seen(self):
+        found = [("D", [], "/w"), ("C", [], "/w"), ("B", [], "/w"), ("A", [], "/w")]   # newest first; A was reviewed last
+        self.assertEqual(catch_up(found, fingerprint("A")), ([("B", [], "/w"), ("C", [], "/w")], 0))
+        self.assertEqual(catch_up(found, fingerprint("D")), ([], 0))   # nothing new: the latest only
+        self.assertEqual(catch_up(found, None), ([], 0))               # a first review: the latest only
+        self.assertEqual(catch_up(found, fingerprint("gone")), ([], 0))  # its last answer is not in this record
+        self.assertEqual(catch_up(found, fingerprint("A"), limit=1), ([("C", [], "/w")], 1))  # too long: the oldest left out
 
     def test_work_turn_that_opens_by_reading_the_script_is_picked(self):
         turn = [human("what does it send?"), claude("r4", tool("b", "Bash", command="grep -n texts next_prompt.py")), claude("r5", text("ONLY TEXT"))]
