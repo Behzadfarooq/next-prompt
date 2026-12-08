@@ -256,7 +256,10 @@ def main():
     found = list(answers(rows))   # newest first
     text, files, cwd = found[0][:3] if found else last_response(rows)
     seen = found[0][3]
-    earlier, dropped, missing = ([], 0, False) if "latest" in args else catch_up(found, (mine or {}).get("reviewed"))   # answers it has not seen
+    earlier, dropped, missing = catch_up(found, (mine or {}).get("reviewed"))   # answers it has not seen since its last review
+    skipped = 0
+    if "latest" in args:   # only the latest: the unreviewed ones in between are skipped for good, and the footer says so
+        skipped, earlier, dropped = len(earlier) + dropped, [], 0
     text, redacted = SECRET.subn("[secret removed]", text)   # the footer preview shows the filtered text too
     focus, more = SECRET.subn("[secret removed]", focus)
     redacted += more
@@ -331,6 +334,7 @@ def main():
         (" · plus %d earlier answer(s) not reviewed before" % len(earlier) if earlier else "")
         + (" · %d older answer(s) over the %d-character limit left out; they will not be sent later" % (dropped, CATCH_UP_CHARS) if dropped else "")
         + (" · the answer it reviewed last is not in this session's record, so only the latest was sent" if missing else "")
+        + (" · latest only: %d earlier unreviewed answer(s) skipped; they will not be sent later" % skipped if skipped else "")
         + (" · %d secret(s) removed before sending" % redacted if redacted else "") + note))
 
 
