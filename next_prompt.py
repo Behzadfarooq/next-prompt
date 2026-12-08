@@ -1,6 +1,6 @@
 """next-prompt: a second model reviews the coding agent's full last response, in a reviewer conversation kept per session.
 
-python3 -I next_prompt.py [new] [continue=<label or thread id>] [label=<name>] [reviewer=auto|codex|claude]
+python3 -I next_prompt.py [new] [latest] [continue=<label or thread id>] [label=<name>] [reviewer=auto|codex|claude]
                           [model=<model>] [effort=<effort>] [focus words...]
 
 It runs inside Claude Code or Codex and reads that session's own record: the newest stretch of the agent's replies
@@ -85,7 +85,7 @@ def codex_rows(records):
         elif t == "message" and p.get("role") == "user" and turn:
             turn["message"]["content"] += " " + " ".join(c.get("text", "") for c in p.get("content", []))
         elif t == "message" and p.get("role") == "assistant":
-            rows.append({"type": "assistant", "cwd": cwd, "message": {"content": [
+            rows.append({"type": "assistant", "cwd": cwd, "uuid": p.get("id") or r.get("timestamp"), "message": {"content": [
                 {"type": "text", "text": c.get("text", "")} for c in p.get("content", [])]}})
         elif t in TOOL_CALLS:
             code = tool_input(p)
@@ -151,11 +151,12 @@ def answers(rows):
             if b.get("type") == "tool_use" and b.get("name") in EDIT_TOOLS and b.get("id") in succeeded and path and path not in files:
                 files.append(path)
         cwd = next((e["cwd"] for e in reversed(span) if e.get("cwd")), None) or os.path.expanduser("~")
-        yield "\n\n".join(texts), files, cwd
+        text = "\n\n".join(texts)   # and the id of its last line in the record, so even identical answers stay apart
+        yield text, files, cwd, next((e["uuid"] for e in reversed(span) if e.get("uuid")), None) or fingerprint(text)
 
 
 def last_response(rows):
-    return next(answers(rows), None) or sys.exit("next-prompt: there is no earlier response in this session to review.")
+    return (next(answers(rows), None) or sys.exit("next-prompt: there is no earlier response in this session to review."))[:3]
 
 
 def fingerprint(text):
@@ -163,21 +164,23 @@ def fingerprint(text):
 
 
 def catch_up(found, seen, limit=CATCH_UP_CHARS):
-    """The answers between the one the reviewer saw last and the latest, oldest first, within a size limit."""
+    """The answers between the one the reviewer saw last and the latest, oldest first, within a size limit; how many
+    older ones the limit left out; and whether the one it saw last is missing from this record."""
+    same = lambda answer: seen in (answer[3], fingerprint(answer[0]))   # the fingerprint matches marks saved before ids were used
     earlier = []
     for answer in found[1:]:
-        if fingerprint(answer[0]) == seen:
+        if same(answer):
             break
         earlier.append(answer)
-    else:
-        return [], 0   # its last reviewed answer is not in this record (a first review, or a new session): the latest only
+    else:   # a first review, nothing new, or its last answer is not in this record (a new session): the latest only
+        return [], 0, bool(seen) and not same(found[0])
     kept, size = [], 0
     for answer in earlier:   # newest first, so the oldest are the ones left out
         size += len(answer[0])
         if size > limit:
             break
         kept.append(answer)
-    return kept[::-1], len(earlier) - len(kept)
+    return kept[::-1], len(earlier) - len(kept), False
 
 
 def signed_in(kind, settings):
@@ -199,7 +202,7 @@ def ends(text, n=8):
 def main():
     args = sys.argv[1:]
     opts = dict(a.split("=", 1) for a in args if a.split("=", 1)[0] in OPTIONS and "=" in a)
-    focus = " ".join(a for a in args if a != "new" and not ("=" in a and a.split("=", 1)[0] in OPTIONS))
+    focus = " ".join(a for a in args if a not in ("new", "latest") and not ("=" in a and a.split("=", 1)[0] in OPTIONS))
     settings = json.loads(read("settings.json"))
 
     host = "codex" if os.environ.get("CODEX_TOOL_CALL_ID") else "claude"   # who is running this: Codex sets that for its commands
@@ -251,14 +254,14 @@ def main():
     effort = opts.get("effort", settings["effort"])
 
     found = list(answers(rows))   # newest first
-    text, files, cwd = found[0] if found else last_response(rows)
-    seen = fingerprint(text)
-    earlier, dropped = catch_up(found, (mine or {}).get("reviewed"))   # answers it has not seen since its last review
+    text, files, cwd = found[0][:3] if found else last_response(rows)
+    seen = found[0][3]
+    earlier, dropped, missing = ([], 0, False) if "latest" in args else catch_up(found, (mine or {}).get("reviewed"))   # answers it has not seen
     text, redacted = SECRET.subn("[secret removed]", text)   # the footer preview shows the filtered text too
     focus, more = SECRET.subn("[secret removed]", focus)
     redacted += more
     body = ""
-    for n, (old, old_files, _) in enumerate(earlier, 1):
+    for n, (old, old_files, _, _) in enumerate(earlier, 1):
         old, more = SECRET.subn("[secret removed]", old)
         redacted += more
         body += "Earlier answer %d of %d, not reviewed yet:\n\n%s\n\n---\n\n" % (n, len(earlier), old)
@@ -326,7 +329,8 @@ def main():
     print('\n(Reviewer "%s" · %s · %ds · %s tokens, %s cached · thread %s)\n(Reviewed: %s%s)' % (
         label, shown, time.time() - started, tokens, cached, thread, ends(text),
         (" · plus %d earlier answer(s) not reviewed before" % len(earlier) if earlier else "")
-        + (" · %d older one(s) left out, too long" % dropped if dropped else "")
+        + (" · %d older answer(s) over the %d-character limit left out; they will not be sent later" % (dropped, CATCH_UP_CHARS) if dropped else "")
+        + (" · the answer it reviewed last is not in this session's record, so only the latest was sent" if missing else "")
         + (" · %d secret(s) removed before sending" % redacted if redacted else "") + note))
 
 

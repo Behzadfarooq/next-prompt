@@ -4,7 +4,7 @@ A skill for Claude Code and Codex. Type `/next-prompt` (Claude Code) or `$next-p
 
 **Who reviews:** the other model. Claude Code's work goes to Codex, and Codex's work goes to Claude. If that model is not installed and signed in, a fresh copy of the same model reviews instead, and the footer says so. A fresh copy is a separate run that never saw the work.
 
-Each session keeps its own reviewer conversation, so later reviews remember earlier ones and carry open concerns forward. Each review also catches up: answers written since the last review, which the reviewer was never shown, go with the latest one (oldest first, up to 60,000 characters; the footer says how many). When the app compacts or resumes a conversation under a new session id, the reviewer carries over by itself (the new transcript records which session it came from); a separate new session can pick up an earlier one with `continue=<label>`.
+Each session keeps its own reviewer conversation, so later reviews remember earlier ones and carry open concerns forward. Each review also catches up: answers written since the last review, which the reviewer was never shown, go with the latest one, oldest first. The footer says how many. Answers over the limit (60,000 characters, `CATCH_UP_CHARS` at the top of `next_prompt.py`) are left out for good, the oldest first, and the footer says so; it also says when the last reviewed answer is not in this session's record (for example a different session), in which case only the latest is sent. Add `latest` to send only the latest answer. When the app compacts or resumes a conversation under a new session id, the reviewer carries over by itself (the new transcript records which session it came from); a separate new session can pick up an earlier one with `continue=<label>`.
 
 ## Needs
 
@@ -24,7 +24,7 @@ With Codex only, clone it to `~/.codex/skills/next-prompt` instead.
 
 ## Use
 
-`/next-prompt` or `$next-prompt`, then any of `[focus words] [new] [continue=<label>] [label=<name>] [reviewer=auto|codex|claude] [model=...] [effort=...]`. Details are in [SKILL.md](SKILL.md); the reviewer's instructions are [reviewer.md](reviewer.md) and [followup.md](followup.md).
+`/next-prompt` or `$next-prompt`, then any of `[focus words] [new] [latest] [continue=<label>] [label=<name>] [reviewer=auto|codex|claude] [model=...] [effort=...]`. Details are in [SKILL.md](SKILL.md); the reviewer's instructions are [reviewer.md](reviewer.md) and [followup.md](followup.md).
 
 **In Codex,** the command must run outside Codex's sandbox, because it calls another model over the network and saves its reviewer list in this folder. Codex asks you to approve that.
 
@@ -47,7 +47,7 @@ Tests: `python3 -m unittest test_next_prompt` in this folder.
 
 ## What leaves your machine
 
-- **What is sent:** the agent's answer and your focus words (well-known secret formats removed), and the full paths of the files the agent changed with its edit tools (they show your user name and folders). The `style` file's rules are sent too, so point it only at a file you are happy to share. The reviewer may also open files to check a claim; its instructions say never to open secrets, which is a request, not a lock.
+- **What is sent:** the agent's latest answer, plus any earlier answers the reviewer has not seen (the catch-up), and your focus words (well-known secret formats removed in all of them), and the full paths of the files the agent changed with its edit tools for those answers (they show your user name and folders, and are not filtered). The `style` file's rules are sent too, so point it only at a file you are happy to share. The reviewer may also open files to check a claim; its instructions say never to open secrets, which is a request, not a lock.
 - **Where it goes:** to OpenAI when Codex reviews (through your ChatGPT sign-in), or to Anthropic when Claude reviews (through your Claude sign-in), under each company's terms for your plan.
 - **What OpenAI keeps:** on personal plans the ChatGPT setting "Improve the model for everyone" also covers Codex ([OpenAI help](https://help.openai.com/en/articles/11369540-using-codex-with-your-chatgpt-plan)). How long the server keeps these conversations is not clearly documented ([openai/codex#63210](https://github.com/openai/codex/issues/63210)).
 - **What stays on your machine:** Codex saves its reviewer conversations in `~/.codex/sessions`, and Claude in `~/.claude/projects/` under this folder's name. `threads.json` (not committed) maps sessions to them, with token totals.
