@@ -136,9 +136,10 @@ def carried_on(sid, rows):
         return False
     earlier = jsonl(found[0])
     seen = {r.get("uuid") for r in earlier if r.get("uuid")}
-    own = next((r["timestamp"] for r in rows if r.get("uuid") and r["uuid"] not in seen and r.get("timestamp")), None)
+    own = next((r for r in rows if r.get("uuid") and r["uuid"] not in seen and r.get("timestamp")), None)
     last = max((r["timestamp"] for r in earlier if r.get("timestamp")), default=None)
-    return bool(own and last) and last <= own
+    # a session another session started for a new task opens with that task (written by the app), not by the user
+    return bool(own and last) and last <= own["timestamp"] and own.get("turnOrigin") != "host_synthetic"
 
 
 def answers(rows):
@@ -254,7 +255,7 @@ def main():
             return
 
     # Who reviews: an existing reviewer keeps its model; otherwise the other model, or a fresh copy of this one
-    other, note = {"claude": "codex", "codex": "claude"}[host], (" · continued the reviewer of the earlier session %s (compacted, resumed or carried on)" % carried[:8] if carried and "continue" not in opts else "")
+    other, note = {"claude": "codex", "codex": "claude"}[host], (" · continued the reviewer of the earlier session %s (compacted, resumed or carried on; add `new` for a separate one)" % carried[:8] if carried and "continue" not in opts else "")
     wanted = opts.get("reviewer") or settings.get("reviewer", "auto")
     if mine:
         kind = mine.get("reviewer", "codex")

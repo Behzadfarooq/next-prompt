@@ -26,7 +26,16 @@ With Codex only, clone it to `~/.codex/skills/next-prompt` instead.
 
 `/next-prompt` or `$next-prompt`, then any of `[focus words] [new] [latest] [continue=<label>] [label=<name>] [reviewer=auto|codex|claude] [model=...] [effort=...]`. Details are in [SKILL.md](SKILL.md); the reviewer's instructions are [reviewer.md](reviewer.md) and [followup.md](followup.md).
 
-**In Codex,** the command must run outside Codex's sandbox, because it calls another model over the network and saves its reviewer list in this folder. Codex asks you to approve that.
+**In Codex,** the command needs internet access and permission to write in this folder and in `~/.claude/projects`. Either allow those in Codex's sandbox (tested):
+
+```toml
+# ~/.codex/config.toml
+[sandbox_workspace_write]
+network_access = true
+writable_roots = ["/Users/<you>/.claude/skills/next-prompt", "/Users/<you>/.claude/projects"]
+```
+
+or approve running it outside the sandbox when Codex asks. If a Claude reviewer reports an expired sign-in from inside the sandbox, running it outside avoids that; the likely cause is that the sandbox blocks Claude from renewing its sign-in (not proven).
 
 **Settings** (`settings.json`):
 

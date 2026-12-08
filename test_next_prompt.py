@@ -105,6 +105,11 @@ class ReplySelection(unittest.TestCase):
                 return earlier_sessions(child(dict(human("/next-prompt"), uuid="u9", timestamp="2026-12-08T19:14:00Z")))
             self.assertEqual(earlier(), ["P"])   # the earlier session stopped at 19:13: same conversation
             self.assertEqual(earlier(dict(human("more"), uuid="u5", timestamp="2026-12-08T19:30:00Z")), [])   # it kept going
+            task = {"type": "user", "turnOrigin": "host_synthetic", "uuid": "u8", "timestamp": "2026-12-08T19:14:00Z",
+                    "message": {"content": "Task (from the session that started this one): ..."}}
+            with open(home + "/.claude/projects/x/P.jsonl", "w") as f:   # the earlier session stopped, but the new one opens with a task
+                f.write("".join(json.dumps(r) + "\n" for r in old))
+            self.assertEqual(earlier_sessions(child(task)), [])   # started by another session for a new task: its own reviewer
         finally:
             os.environ["HOME"] = keep
 

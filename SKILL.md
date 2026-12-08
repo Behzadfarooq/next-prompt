@@ -13,7 +13,7 @@ Replaces a copy-paste relay to another chatbot. `next_prompt.py` (in this skill'
    python3 -I <this skill's folder>/next_prompt.py <their words>
    ```
 
-   In Codex, run it outside the sandbox and ask the user to approve that: it calls the other model over the network and saves its reviewer list in this folder.
+   In Codex it needs internet access and permission to write in this folder and in `~/.claude/projects` (it calls the other model and saves its reviewer list). If Codex's sandbox allows those (`network_access` and `writable_roots` under `sandbox_workspace_write` in `~/.codex/config.toml`; tested), run it normally; otherwise ask the user to approve running it outside the sandbox. If a Claude reviewer reports an expired sign-in from inside the sandbox, running it outside avoids that (likely a sign-in renewal the sandbox blocks; not proven).
 
    Options they may give: `new` (start a fresh reviewer), `latest` (send only the latest answer, without the catch-up of earlier unreviewed ones), `continue=<label>` (continue an earlier reviewer, for example after moving to a new session), `label=<name>` (name this reviewer), `reviewer=auto|codex|claude`, `model=<model>`, `effort=<low|medium|high|xhigh>` (Codex only). Any other words are a focus for the review. Do not paste the response yourself; the script reads it.
 2. If the output ends with `ASK:`, this session has no reviewer yet and the project has earlier ones. Ask them which to continue, or whether to start a new one, then run again with `continue=<label>` or `new`.
