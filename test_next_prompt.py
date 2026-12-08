@@ -91,6 +91,10 @@ class ReplySelection(unittest.TestCase):
         self.assertEqual(earlier_sessions(rows), ["B", "A"])
         self.assertEqual(earlier_sessions([human("hi")]), [])
 
+    def test_work_turn_that_opens_by_reading_the_script_is_picked(self):
+        turn = [human("what does it send?"), claude("r4", tool("b", "Bash", command="grep -n texts next_prompt.py")), claude("r5", text("ONLY TEXT"))]
+        self.assertEqual(pick(turn)[0], "ONLY TEXT")
+
     def test_known_limit_work_turn_opening_with_the_script_is_skipped(self):
         # Only happens while Claude is testing next-prompt itself: its first move looks like a review run.
         turn = [human("test it"), claude("r4", tool("b", "Bash", command=SCRIPT)), claude("r5", text("TESTED"))]

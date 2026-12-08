@@ -137,7 +137,7 @@ def last_response(rows):
         batch = [b for e in span if first and e.get("requestId") == first.get("requestId") for b in blocks(e)] if first and first.get("requestId") else (blocks(first) if first else [])
         opener = str(rows[start].get("message", {}).get("content"))   # a typed /next-prompt (Claude Code) or $next-prompt (Codex)
         if re.search(r"<command-name>/next-prompt</command-name>|\$next-prompt\b", opener) or any(
-                b.get("type") == "tool_use" and re.search(r"next_prompt\.py|next-prompt/SKILL\.md", str((b.get("input") or {}).get("command", "")))
+                b.get("type") == "tool_use" and re.search(r"python3?\b[^\n|;&]*next_prompt\.py|next-prompt/SKILL\.md", str((b.get("input") or {}).get("command", "")))   # running it, not reading it
                 or str((b.get("input") or {}).get("skill", "")).endswith("next-prompt") for b in batch):
             continue   # a review turn (the command, the skill, a picker answer, a retry): the reply is further back
         texts = [b["text"] for b in parts if b.get("type") == "text" and b.get("text", "").strip()]
