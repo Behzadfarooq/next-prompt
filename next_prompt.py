@@ -121,10 +121,24 @@ def this_claude_session():
 
 def earlier_sessions(rows):
     """The sessions this one continues, newest first. The desktop app can give a conversation a new session id when it
-    is compacted or resumed, and records the old ones in a "derived-from" line; a plain fork starts its own reviewer."""
+    is compacted, resumed or carried on, and records the old ones in a "derived-from" line."""
     record = next((r for r in reversed(rows) if r.get("type") == "derived-from"), {})
-    ids = [x.get("id") for x in record.get("sessions", []) if x.get("via") in ("compact", "resume")]
+    ids = [x.get("id") for x in record.get("sessions", [])
+           if x.get("via") in ("compact", "resume") or x.get("via") == "fork" and carried_on(x.get("id"), rows)]
     return list(dict.fromkeys(reversed(ids)))
+
+
+def carried_on(sid, rows):
+    """A fork is the same conversation carrying on when the earlier session stopped before this one's first line of its
+    own (the copy keeps the earlier lines' ids); a fork made while the earlier session kept going is separate work."""
+    found = glob.glob(os.path.expanduser("~/.claude/projects/*/%s.jsonl" % sid))
+    if not found:
+        return False
+    earlier = jsonl(found[0])
+    seen = {r.get("uuid") for r in earlier if r.get("uuid")}
+    own = next((r["timestamp"] for r in rows if r.get("uuid") and r["uuid"] not in seen and r.get("timestamp")), None)
+    last = max((r["timestamp"] for r in earlier if r.get("timestamp")), default=None)
+    return bool(own and last) and last <= own
 
 
 def answers(rows):
@@ -240,7 +254,7 @@ def main():
             return
 
     # Who reviews: an existing reviewer keeps its model; otherwise the other model, or a fresh copy of this one
-    other, note = {"claude": "codex", "codex": "claude"}[host], (" · continued the reviewer of the earlier session %s (compacted or resumed)" % carried[:8] if carried and "continue" not in opts else "")
+    other, note = {"claude": "codex", "codex": "claude"}[host], (" · continued the reviewer of the earlier session %s (compacted, resumed or carried on)" % carried[:8] if carried and "continue" not in opts else "")
     wanted = opts.get("reviewer") or settings.get("reviewer", "auto")
     if mine:
         kind = mine.get("reviewer", "codex")

@@ -1,5 +1,5 @@
 """Which reply next_prompt.py picks from a transcript. Run: python3 -m unittest test_next_prompt (in this folder)."""
-import os, sys, unittest
+import json, os, sys, tempfile, unittest
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from next_prompt import catch_up, codex_rows, earlier_sessions, fingerprint, last_response
@@ -90,6 +90,23 @@ class ReplySelection(unittest.TestCase):
         rows = [came_from(("A", "compact")), came_from(("A", "compact"), ("A", "fork"), ("B", "resume"), ("C", "fork"))]
         self.assertEqual(earlier_sessions(rows), ["B", "A"])
         self.assertEqual(earlier_sessions([human("hi")]), [])
+
+    def test_a_fork_counts_only_when_the_earlier_session_stopped(self):
+        # The desktop app can carry a conversation on as a fork: the copy keeps the earlier lines' ids.
+        old = [dict(human("start"), uuid="u1", timestamp="2026-12-08T19:00:00Z"), dict(claude("r1", text("A")), uuid="u2", timestamp="2026-12-08T19:13:00Z")]
+        def child(*own):
+            return old + list(own) + [{"type": "derived-from", "sessions": [{"type": "claude_code_session", "id": "P", "via": "fork"}]}]
+        home, keep = tempfile.mkdtemp(), os.environ.get("HOME")
+        os.makedirs(home + "/.claude/projects/x"); os.environ["HOME"] = home
+        try:
+            def earlier(*parent_extra):
+                with open(home + "/.claude/projects/x/P.jsonl", "w") as f:
+                    f.write("".join(json.dumps(r) + "\n" for r in old + list(parent_extra)))
+                return earlier_sessions(child(dict(human("/next-prompt"), uuid="u9", timestamp="2026-12-08T19:14:00Z")))
+            self.assertEqual(earlier(), ["P"])   # the earlier session stopped at 19:13: same conversation
+            self.assertEqual(earlier(dict(human("more"), uuid="u5", timestamp="2026-12-08T19:30:00Z")), [])   # it kept going
+        finally:
+            os.environ["HOME"] = keep
 
     def test_catch_up_sends_the_answers_it_has_not_seen(self):
         found = [("D", [], "/w", "k4"), ("C", [], "/w", "k3"), ("B", [], "/w", "k2"), ("A", [], "/w", "k1")]   # newest first; A reviewed last
