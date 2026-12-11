@@ -14,7 +14,6 @@ import fcntl, glob, hashlib, json, os, re, subprocess, sys, tempfile, time
 HERE = os.path.dirname(os.path.abspath(__file__))
 THREADS = os.path.join(HERE, "threads.json")
 OPTIONS = ("continue", "label", "model", "effort", "reviewer")
-CATCH_UP_CHARS = 60000   # the most text of earlier, unreviewed answers sent with one review
 EDIT_TOOLS = ("Write", "Edit", "MultiEdit", "NotebookEdit")
 TOOL_CALLS = ("function_call", "custom_tool_call", "local_shell_call")   # how Codex records a tool call
 # Well-known secret formats only; anything else in the reply is sent as written.
@@ -178,9 +177,9 @@ def fingerprint(text):
     return hashlib.sha1(text.encode()).hexdigest()[:16]
 
 
-def catch_up(found, seen, limit=CATCH_UP_CHARS):
-    """The answers between the one the reviewer saw last and the latest, oldest first, within a size limit; how many
-    older ones the limit left out; and whether the one it saw last is missing from this record."""
+def catch_up(found, seen):
+    """The answers between the one the reviewer saw last and the latest, oldest first, and whether the one it saw last
+    is missing from this record."""
     same = lambda answer: seen in (answer[3], fingerprint(answer[0]))   # the fingerprint matches marks saved before ids were used
     earlier = []
     for answer in found[1:]:
@@ -188,14 +187,8 @@ def catch_up(found, seen, limit=CATCH_UP_CHARS):
             break
         earlier.append(answer)
     else:   # a first review, nothing new, or its last answer is not in this record (a new session): the latest only
-        return [], 0, bool(seen) and not same(found[0])
-    kept, size = [], 0
-    for answer in earlier:   # newest first, so the oldest are the ones left out
-        size += len(answer[0])
-        if size > limit:
-            break
-        kept.append(answer)
-    return kept[::-1], len(earlier) - len(kept), False
+        return [], bool(seen) and not same(found[0])
+    return earlier[::-1], False
 
 
 def signed_in(kind, settings):
@@ -271,10 +264,10 @@ def main():
     found = list(answers(rows))   # newest first
     text, files, cwd = found[0][:3] if found else last_response(rows)
     seen = found[0][3]
-    earlier, dropped, missing = catch_up(found, (mine or {}).get("reviewed"))   # answers it has not seen since its last review
+    earlier, missing = catch_up(found, (mine or {}).get("reviewed"))   # answers it has not seen since its last review
     skipped = 0
     if "latest" in args:   # only the latest: the unreviewed ones in between are skipped for good, and the footer says so
-        skipped, earlier, dropped = len(earlier) + dropped, [], 0
+        skipped, earlier = len(earlier), []
     text, redacted = SECRET.subn("[secret removed]", text)   # the footer preview shows the filtered text too
     focus, more = SECRET.subn("[secret removed]", focus)
     redacted += more
@@ -347,7 +340,6 @@ def main():
     print('\n(Reviewer "%s" · %s · %ds · %s tokens, %s cached · thread %s)\n(Reviewed: %s%s)' % (
         label, shown, time.time() - started, tokens, cached, thread, ends(text),
         (" · plus %d earlier answer(s) not reviewed before" % len(earlier) if earlier else "")
-        + (" · %d older answer(s) over the %d-character limit left out; they will not be sent later" % (dropped, CATCH_UP_CHARS) if dropped else "")
         + (" · the answer it reviewed last is not in this session's record, so only the latest was sent" if missing else "")
         + (" · latest only: %d earlier unreviewed answer(s) skipped; they will not be sent later" % skipped if skipped else "")
         + (" · %d secret(s) removed before sending" % redacted if redacted else "") + note))

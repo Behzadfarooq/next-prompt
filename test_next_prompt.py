@@ -115,14 +115,13 @@ class ReplySelection(unittest.TestCase):
 
     def test_catch_up_sends_the_answers_it_has_not_seen(self):
         found = [("D", [], "/w", "k4"), ("C", [], "/w", "k3"), ("B", [], "/w", "k2"), ("A", [], "/w", "k1")]   # newest first; A reviewed last
-        self.assertEqual(catch_up(found, "k1"), ([found[2], found[1]], 0, False))
-        self.assertEqual(catch_up(found, "k4"), ([], 0, False))                  # nothing new: the latest only
-        self.assertEqual(catch_up(found, None), ([], 0, False))                  # a first review: the latest only
-        self.assertEqual(catch_up(found, "gone"), ([], 0, True))                 # its last answer is not in this record
-        self.assertEqual(catch_up(found, "k1", limit=1), ([found[1]], 1, False))  # too long: the oldest left out
-        self.assertEqual(catch_up(found, fingerprint("A")), ([found[2], found[1]], 0, False))  # a mark saved before ids
+        self.assertEqual(catch_up(found, "k1"), ([found[2], found[1]], False))
+        self.assertEqual(catch_up(found, "k4"), ([], False))                  # nothing new: the latest only
+        self.assertEqual(catch_up(found, None), ([], False))                  # a first review: the latest only
+        self.assertEqual(catch_up(found, "gone"), ([], True))                 # its last answer is not in this record
+        self.assertEqual(catch_up(found, fingerprint("A")), ([found[2], found[1]], False))  # a mark saved before ids
         same = [("same", [], "/w", "k3"), ("same", [], "/w", "k2"), ("same", [], "/w", "k1")]  # identical text stays apart
-        self.assertEqual(catch_up(same, "k1"), ([same[1]], 0, False))
+        self.assertEqual(catch_up(same, "k1"), ([same[1]], False))
 
     def test_work_turn_that_opens_by_reading_the_script_is_picked(self):
         turn = [human("what does it send?"), claude("r4", tool("b", "Bash", command="grep -n texts next_prompt.py")), claude("r5", text("ONLY TEXT"))]

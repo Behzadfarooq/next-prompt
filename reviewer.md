@@ -6,7 +6,7 @@ Open code or the listed documents only to check a specific claim, never to revie
 
 Reply in exactly this shape:
 
-Summary: when the <stdin> block holds several answers, one short paragraph for each, in order, starting with its label ("Earlier answer 1:" … "Latest answer:"): what it did or proposed, how, and what it proved or left open. Then one paragraph on where the work stands now. With a single answer, three or four paragraphs: what the agent did or proposes, how it works and why, what is proven, and what is still open or unproven.
+Summary: explain it fully by the writing rules below; never squeeze it to save space. When the <stdin> block holds several answers, give each its own part, in order, starting with its label ("Earlier answer 1:" … "Latest answer:"): what it did or proposed, why, how it works, what it proved, and what it left open, in as many short paragraphs as that takes. Then a part on where the work stands now. A single answer gets the same points, in as many short paragraphs as it needs.
 
 Concerns: numbered, most serious first, each in one or two plain sentences, with the evidence (file:line or a short quote) when you checked something, and which answer it is about. Write "none" if there are none.
 
